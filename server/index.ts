@@ -6,7 +6,6 @@ import { ApifyClient } from 'apify-client'
 const app = express()
 const PORT = 3001
 const OPENROUTER_KEY = process.env.OPENROUTER_API_KEY || process.env.VITE_OPENROUTER_API_KEY
-const GOOGLE_KEY = process.env.GOOGLE_MAPS_API_KEY
 const SERPAPI_KEY = process.env.SERPAPI_KEY
 const APIFY_TOKEN = process.env.APIFY_API_TOKEN
 const DEFAULT_MODEL = 'google/gemini-3-flash-preview'
@@ -36,17 +35,16 @@ app.get('/', (_req, res) => {
     status: 'running',
     model: DEFAULT_MODEL,
     openRouterKey: OPENROUTER_KEY ? 'configured' : 'MISSING',
-    googlePlaces: GOOGLE_KEY ? 'configured' : 'MISSING',
-    serpApiFallback: SERPAPI_KEY ? 'configured' : 'MISSING (añade SERPAPI_KEY para rating/reviews cuando Google falle)',
+    serpApi: SERPAPI_KEY ? 'configured' : 'MISSING (rating/reviews desde SerpAPI)',
     endpoints: ['/api/health', '/api/leads/live (GET)', '/api/leads/import (POST)', '/api/ai/chat (POST)', '/api/ai/enrich (POST)', '/api/ai/enrich-batch (POST)', '/api/debug/serpapi (GET)'],
   })
 })
 
 app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok', model: DEFAULT_MODEL, googlePlaces: !!GOOGLE_KEY, timestamp: new Date().toISOString() })
+  res.json({ status: 'ok', model: DEFAULT_MODEL, serpApi: !!SERPAPI_KEY, timestamp: new Date().toISOString() })
 })
 
-/** SerpAPI Google Maps - fallback cuando Places API (New) no está habilitada. Retorna rating/reviews correctos. */
+/** SerpAPI Google Maps - rating, reviews, teléfono, dirección. 1 crédito ~20 resultados. */
 async function fetchFromSerpAPI(lead) {
   if (!SERPAPI_KEY) return null
   try {
@@ -77,65 +75,7 @@ async function fetchFromSerpAPI(lead) {
   }
 }
 
-/** Places API (NEW) - Text Search. Si devuelve 403, usar SerpAPI como fallback. */
-async function fetchFromGooglePlacesNew(lead) {
-  if (!GOOGLE_KEY) return null
-  try {
-    const query = `${lead.name} ${lead.district || 'Miraflores'} Lima Perú`
-    const body = {
-      textQuery: query,
-      locationBias: {
-        circle: {
-          center: { latitude: LIMA_LAT, longitude: LIMA_LNG },
-          radius: 15000,
-        },
-      },
-      pageSize: 5,
-    }
-    const res = await fetch('https://places.googleapis.com/v1/places:searchText', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Goog-Api-Key': GOOGLE_KEY,
-        'X-Goog-FieldMask': 'places.id,places.displayName,places.rating,places.userRatingCount,places.formattedAddress,places.nationalPhoneNumber,places.internationalPhoneNumber,places.websiteUri',
-      },
-      body: JSON.stringify(body),
-    })
-    const data = await res.json()
-    if (!res.ok) {
-      if (res.status === 403 && SERPAPI_KEY) {
-        console.log(`[GOOGLE] 403 - usando SerpAPI para ${lead.name}`)
-        return fetchFromSerpAPI(lead)
-      }
-      console.error('[GOOGLE PLACES NEW]', res.status, JSON.stringify(data))
-      return null
-    }
-    const places = data.places || []
-    if (places.length === 0) return null
-    const p = places[0]
-    const nameMatch = (p.displayName?.text || '').toLowerCase().includes(lead.name.toLowerCase().split(' ')[0])
-    if (!nameMatch && places.length > 1) {
-      const better = places.find(px => (px.displayName?.text || '').toLowerCase().includes(lead.name.toLowerCase().split(' ')[0]))
-      if (better) Object.assign(p, better)
-    }
-    const phone = p.internationalPhoneNumber || p.nationalPhoneNumber
-    const district = (p.formattedAddress || '').match(/\b(Miraflores|Barranco|San Isidro|Surco|La Molina|San Borja|Jesús María|Magdalena|Pueblo Libre)\b/i)?.[1] || lead.district
-    return {
-      googleRating: p.rating ?? null,
-      googleReviews: p.userRatingCount ?? null,
-      phone: phone ? phone.replace(/\D/g, '') : null,
-      address: p.formattedAddress || null,
-      website: p.websiteUri ? p.websiteUri.replace(/^https?:\/\//, '').replace(/\/$/, '') : null,
-      district: district || null,
-    }
-  } catch (e) {
-    console.error('[GOOGLE PLACES NEW]', e.message)
-    if (SERPAPI_KEY) return fetchFromSerpAPI(lead)
-    return null
-  }
-}
-
-/** Debug: probar SerpAPI en vivo (rating/reviews reales de Google) */
+/** Debug: probar SerpAPI en vivo */
 app.get('/api/debug/serpapi', async (req, res) => {
   const name = req.query.name || 'Antídoto Café'
   if (!SERPAPI_KEY) return res.json({ error: 'SERPAPI_KEY no configurada. Obtén una gratis en https://serpapi.com' })
@@ -218,62 +158,28 @@ app.get('/api/leads/live', async (req, res) => {
   }
 })
 
-/** Debug: probar Google Places en vivo */
-app.get('/api/debug/places', async (req, res) => {
-  const name = req.query.name || 'Antídoto Café'
-  if (!GOOGLE_KEY) return res.json({ error: 'GOOGLE_MAPS_API_KEY no configurada' })
-  try {
-    const body = {
-      textQuery: `${name} Miraflores Lima Perú`,
-      locationBias: { circle: { center: { latitude: LIMA_LAT, longitude: LIMA_LNG }, radius: 15000 } },
-      pageSize: 5,
-    }
-    const r = await fetch('https://places.googleapis.com/v1/places:searchText', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Goog-Api-Key': GOOGLE_KEY,
-        'X-Goog-FieldMask': 'places.id,places.displayName,places.rating,places.userRatingCount,places.formattedAddress,places.nationalPhoneNumber,places.internationalPhoneNumber,places.websiteUri',
-      },
-      body: JSON.stringify(body),
-    })
-    const data = await r.json()
-    return res.json({ status: r.status, ok: r.ok, data })
-  } catch (e) {
-    return res.json({ error: e.message })
-  }
-})
-
-// Prospect: Places API (New) Text Search
+/** Prospect: búsqueda de negocios via SerpAPI (mismo formato que /api/leads/live) */
 app.post('/api/places/search', async (req, res) => {
   try {
     const { category, district } = req.body
-    if (!GOOGLE_KEY) return res.json({ success: false, error: 'GOOGLE_MAPS_API_KEY no configurada' })
-    const q = `${category || 'cafetería'} ${district || 'Miraflores'} Lima Perú`
-    const body = {
-      textQuery: q,
-      locationBias: { circle: { center: { latitude: LIMA_LAT, longitude: LIMA_LNG }, radius: 20000 } },
-      pageSize: 20,
-    }
-    const r = await fetch('https://places.googleapis.com/v1/places:searchText', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Goog-Api-Key': GOOGLE_KEY,
-        'X-Goog-FieldMask': 'places.id,places.displayName,places.rating,places.userRatingCount,places.formattedAddress,places.location',
-      },
-      body: JSON.stringify(body),
-    })
+    if (!SERPAPI_KEY) return res.json({ success: false, error: 'SERPAPI_KEY no configurada' })
+    const CAT_LABELS = { cafeteria: 'cafetería', heladeria: 'heladería', bar: 'bar', restaurante: 'restaurante', otro: 'negocio' }
+    const catLabel = CAT_LABELS[category] || 'cafetería'
+    const dist = district || 'Miraflores'
+    const [lat, lng] = DISTRICT_COORDS[dist] || [LIMA_LAT, LIMA_LNG]
+    const q = encodeURIComponent(`${catLabel} ${dist} Lima Perú`)
+    const url = `https://serpapi.com/search.json?engine=google_maps&type=search&q=${q}&ll=@${lat},${lng},14z&hl=es&gl=pe&api_key=${SERPAPI_KEY}`
+    const r = await fetch(url)
     const data = await r.json()
-    if (!r.ok) return res.json({ success: false, error: data.error?.message || r.status })
-    const places = (data.places || []).map(p => ({
-      name: p.displayName?.text || 'Sin nombre',
+    const results = data.local_results || []
+    const places = results.map((p: any) => ({
+      name: p.title || 'Sin nombre',
       googleRating: p.rating ?? null,
-      googleReviews: p.userRatingCount ?? null,
-      address: p.formattedAddress || null,
-      placeId: p.id || '',
-      lat: p.location?.latitude ?? null,
-      lng: p.location?.longitude ?? null,
+      googleReviews: p.reviews ?? null,
+      address: p.address || null,
+      placeId: p.place_id || '',
+      lat: p.gps_coordinates?.latitude ?? null,
+      lng: p.gps_coordinates?.longitude ?? null,
     }))
     return res.json({ success: true, places })
   } catch (e) {
@@ -363,23 +269,19 @@ Solo un bloque por respuesta. Si no es una edición, no incluyas el bloque.`
   }
 })
 
-// Enrich: Google Places (New) primero, luego AI solo para Instagram
+// Enrich: SerpAPI (rating/reviews) + Apify/OpenRouter para Instagram
 app.post('/api/ai/enrich', async (req, res) => {
   try {
     const { lead, model } = req.body
     const useModel = model || DEFAULT_MODEL
     const data = {}
 
-    let googleData = await fetchFromGooglePlacesNew(lead)
-    if (!googleData && SERPAPI_KEY) {
-      console.log(`[ENRICH] Intentando SerpAPI para ${lead.name}`)
-      googleData = await fetchFromSerpAPI(lead)
-    }
-    if (googleData) {
-      Object.assign(data, googleData)
-      console.log(`[ENRICH] OK ${lead.name}: rating=${googleData.googleRating} reviews=${googleData.googleReviews}`)
+    let placesData = SERPAPI_KEY ? await fetchFromSerpAPI(lead) : null
+    if (placesData) {
+      Object.assign(data, placesData)
+      console.log(`[ENRICH] OK ${lead.name}: rating=${placesData.googleRating} reviews=${placesData.googleReviews}`)
     } else {
-      console.log(`[ENRICH] Sin datos Google/SerpAPI para ${lead.name}`)
+      console.log(`[ENRICH] Sin datos SerpAPI para ${lead.name}`)
     }
 
     if (OPENROUTER_KEY) {
@@ -448,7 +350,7 @@ async function fetchInstagramBatch(usernames: string[]) {
   }
 }
 
-/** Actualizar todo en batch: 1 Apify para IG + Google/SerpAPI en paralelo (concurrency 3) */
+/** Actualizar todo en batch: 1 Apify para IG + SerpAPI en paralelo (concurrency 3) */
 app.post('/api/ai/enrich-batch', async (req, res) => {
   try {
     const { leads } = req.body
@@ -465,23 +367,22 @@ app.post('/api/ai/enrich-batch', async (req, res) => {
     }
 
     const CONCURRENCY = 3
-    const googleResults = {}
+    const placesResults = {}
     const runOne = async (lead) => {
-      let g = await fetchFromGooglePlacesNew(lead)
-      if (!g && SERPAPI_KEY) g = await fetchFromSerpAPI(lead)
+      const g = SERPAPI_KEY ? await fetchFromSerpAPI(lead) : null
       return { id: lead.id, data: g }
     }
     for (let i = 0; i < leads.length; i += CONCURRENCY) {
       const batch = leads.slice(i, i + CONCURRENCY)
       const results = await Promise.all(batch.map(runOne))
       for (const r of results) {
-        if (r.data) googleResults[r.id] = r.data
+        if (r.data) placesResults[r.id] = r.data
       }
     }
 
     const updates = []
     for (const lead of leads) {
-      const merged = { ...(googleResults[lead.id] || {}), ...(igMap[(lead.instagram || '').replace(/^@/, '').toLowerCase()] || {}) }
+      const merged = { ...(placesResults[lead.id] || {}), ...(igMap[(lead.instagram || '').replace(/^@/, '').toLowerCase()] || {}) }
       if (Object.keys(merged).length > 0) {
         updates.push({ id: lead.id, data: merged })
       }
@@ -604,7 +505,7 @@ app.listen(PORT, () => {
   console.log(`[BACKEND] http://localhost:${PORT}`)
   console.log(`[BACKEND] OpenRouter: ${OPENROUTER_KEY ? 'OK' : 'MISSING'}`)
   console.log(`[BACKEND] Apify IG: ${APIFY_TOKEN ? 'OK' : 'MISSING (APIFY_API_TOKEN)'}`)
-  console.log(`[BACKEND] Google Places: ${GOOGLE_KEY ? 'Configurado. Si falla, activa Places API (New) en: https://console.cloud.google.com/apis/library/places.googleapis.com' : 'MISSING'}`)
+  console.log(`[BACKEND] SerpAPI: ${SERPAPI_KEY ? 'OK (rating/reviews)' : 'MISSING'}`)
 })
 
 process.on('uncaughtException', (err) => console.error('Uncaught:', err))

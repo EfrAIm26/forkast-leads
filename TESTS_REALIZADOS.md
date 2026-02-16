@@ -35,7 +35,7 @@ GET /api/leads/live?limit=5&category=heladeria&district=San%20Isidro
 
 ---
 
-## 2. ✅ Enrich Batch (Apify + Google)
+## 2. ✅ Enrich Batch (Apify + SerpAPI)
 
 ### Test 2.1: 1 Lead
 ```json
@@ -62,7 +62,7 @@ Body: {"leads":[{"id":"t1","name":"Cafe","instagram":"cafedelima"}]}
 ### Test 2.3: 10 Cafeterías San Isidro
 **Resultado**: ✅ Completado en **45 segundos**
 - 10 leads actualizados con 1 sola llamada Apify
-- Datos de Google (rating, reviews, dirección)
+- Datos de SerpAPI (rating, reviews, dirección)
 - Datos de Instagram (followers, posts) cuando disponible
 
 ---
@@ -95,7 +95,6 @@ Verificado en `GET /`:
 ## 5. ✅ APIs Configuradas
 
 - ✅ **OpenRouter**: Configurado
-- ✅ **Google Places**: Configurado
 - ✅ **SerpAPI**: Configurado (61302233...)
 - ✅ **Apify**: Configurado (apify_api_5dgmvdH...)
 
@@ -119,6 +118,6 @@ Verificado en `GET /`:
 2. **Filtrar por categoría**: Cafetería, Heladería, Bar, etc.
 3. **Cantidad**: 10, 20, 50, 100
 4. **Click "Encontrar más leads"** → Obtiene leads de SerpAPI
-5. **Click "Actualizar todo"** → Enriquece con Apify + Google en batch
+5. **Click "Actualizar todo"** → Enriquece con Apify + SerpAPI en batch
 
 **Nota**: El servidor debe estar corriendo en puerto 3001 (`npm run dev`)

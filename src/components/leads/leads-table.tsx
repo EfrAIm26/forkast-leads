@@ -196,7 +196,7 @@ export function LeadsTable() {
         })
       const json = await res.json()
       if (!json.success || !json.places?.length) {
-        console.warn('No places from Google, trying AI prospect...')
+        console.warn('No places from SerpAPI, trying AI prospect...')
         const pr = await fetch('/api/ai/prospect', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
